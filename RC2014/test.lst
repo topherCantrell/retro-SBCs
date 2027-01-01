@@ -1,0 +1,52 @@
+#### Labels
+Done             = 0x8012
+HelloMsg         = 0x8028
+InitSerial       = 0x801F
+More             = 0x8006
+PrintChar        = 0x8013
+PrintChar_wait   = 0x8014
+
+#### Defines
+
+                  .cpu Z80
+                  
+                  ; In this directory:
+                  ;
+                  ; py -m opcodetools.asm test.asm -l test.lst
+                  ;
+                  ; py -m bin2hex --offset=0x8000 test.bin
+                  
+                  0x8000:              ; First of memory
+                  
+8000: CD 1F 80         CALL InitSerial  ; Initialize the serial port
+                  
+8003: 21 28 80         LD   HL,HelloMsg ; Hello message
+                  More:
+8006: 7E               LD   A,(HL)      ; Next character from message
+8007: A7               AND  A           ; Check for end of string (0)
+8008: CA 12 80         JP   Z,Done      ; All done, out
+800B: CD 13 80         CALL PrintChar   ; Print the character
+800E: 23               INC  HL          ; Next in message
+800F: C3 06 80         JP   More        ; Do all the characters
+                  Done:
+8012: C9               RET
+                  
+                  PrintChar:
+8013: 47               LD   B,A          ; Hold the character to print in B
+                  _wait:
+8014: DB 80            IN   A,(0x80)     ; Is the output ...
+8016: E6 02            AND  0x2          ; ... buffer empty?
+8018: CA 14 80         JP   Z,_wait      ; No, wait until it is
+801B: 78               LD   A,B          ; Restore the character to print
+801C: D3 81            OUT  (0x81),A     ; Output the character to the serial port
+801E: C9               RET
+                  
+                  InitSerial:
+801F: 3E 03            LD   A,0x03   ; 000_000_11 Reset ...
+8021: D3 80            OUT  (0x80),A ; ... the 6850 chip
+8023: 3E 16            LD   A,0x16   ; 000_101_10 Configure for ...
+8025: D3 80            OUT  (0x80),A ; ... 8N1 + div64 clock
+8027: C9               RET
+                  
+                  HelloMsg:
+8028: 48 65 6C 6C 6F 20 57 6F 72 6C 64 0D 0A 00 .byte "Hello World", 13, 10, 0

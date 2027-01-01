@@ -1,4 +1,4 @@
-._CPU = 6502
+.cpu 6502
 
 .include hardware.asm
 

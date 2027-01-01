@@ -1,23 +1,39 @@
-._CPU = 6502
+; This is a very simple binary monitor program. It requires a user interface on the host computer.
+; The functionality is crude: read, write, load, and execute
+
+; Assemble with:
+; py -m opcodetools.asm binmon.asm -l binmon.lst -binorg 0xC000 -binsize 0x4000 
+
+.cpu 6502
 
 .include hardware.asm
 
-.HELLO = 0xA5  ; Startup value (we are alive)
-.POWER = 0xA4  ; Power on value
+.POWER = 0xA4  ; Sent at power up
+.HELLO = 0xA5  ; Response to "hello" request
 .ERROR = 0x66  ; Invalid command
 .OK    = 0x88  ; OK (write and load)
 
-.TMP1  = 0x82  ; Used to combine 2 nibbles into a byte
-.TMP2  = 0x84  ; Used to combine two bytes into a word
-.TMP3  = 0x86  ; Used to fill memory
+0x0080: ; This is RAM no matter how the map-switch is set
+ATARI:  .res 1       ; 1 if USART is in lower memory or 0 if in upper memory
+        .res 1       ; Unused ... I like my pointers below on even addresses
+TMP1:   .res 2       ; Used to combine 2 nibbles into a byte
+TMP2:   .res 2       ; Used to combine two bytes into a word
+TMP3:   .res 2       ; Used to fill memory
 
-0xFF00:
+; Start of ROM
+0xC000:
 top:
 
     LDX    #0xFF            ; Set stack to ...
     TXS                     ; ... 01FF (builds to lower memory)
 
-    JSR    InitHardware     ; RIOT or UART
+    LDA    #0               ; Assume this is not a mirror ...
+    STA    ATARI            ; ... and flag we are not in the Atari 2600 memory map
+    LDA    #1               ; If we are a mirror then ...
+    STA    ATARI+0x100      ; ... this changes ATARI to 1, in the Atari memory map    
+
+start:
+    JSR    InitUSART        ; Initialize the USART for communication
 
     LDA    #POWER           ; Initial "hello" ...
     JSR    WriteByte        ; ... value
@@ -31,7 +47,7 @@ main:
     DEX                     ; 2 = ...
     BEQ    DoWrite          ; ... do write
     DEX                     ; 3 = ...
-    BEQ    DoLoad           ; ... multi-byte write (load)
+    BEQ    DoLoad           ; ... multi-byte write (load code)
     DEX                     ; 4 = ...
     BEQ    DoExec           ; ... execute
     DEX                     ; 5 = ...
@@ -99,7 +115,10 @@ load3:
 ; 04 AA AA
 DoExec:
     JSR    ReadWord         ; Get the destination
-    JMP    (TMP2)           ; Jump to it
+    JSR    IndirectJSR      ; Put return address on the stack in case the target returns
+    JMP    main             ; Back to the main loop after executing
+IndirectJSR:
+    JMP    (TMP2)           ; Jump to the target address (return on the stack)
 
 ReadWord:
     JSR    ReadByte         ; Get the ...
@@ -108,84 +127,73 @@ ReadWord:
     STA    TMP2             ; ... LSB
     RTS                     ; Done
 
-; --------------------------
-; RIOT specific
-; --------------------------
+; ---------------------------------------------------------
+; Serial communications
+; ---------------------------------------------------------
 
-;InitHardware:
-;	LDA    #0               ; Set port A ...
-;    STA    RIOT_A_DDR       ; ... to all inputs
-;    LDA    #0xFF            ; Set port A ...
-;    STA    RIOT_B_DDR       ; ... to all outputs
-;    RTS                     ; Done
-;
-;WriteByte:
-;    STA    RIOT_B_DATA      ; Simple for the PIA
-;    RTS                     ; Done
-;
-;ReadByte:
-;    LDA    #0               ; Start with ...
-;    STA    TMP1             ; ... zeros
-;    LDX    #2               ; 2 nibbles to read
-;
-;wait1:
-;    LDA    RIOT_A_DATA      ; Read the input port
-;    AND    #0x80            ; Only the upper bit (the clock)
-;    BNE    wait1            ; Wait for clock to go low
-;
-;    ASL    TMP1             ; Shift ...
-;    ASL    TMP1             ; ... over ...
-;    ASL    TMP1             ; ... last ...
-;    ASL    TMP1             ; ... nibble
-;
-;    LDA    RIOT_A_DATA      ; Read the input port
-;    AND    #0x0F            ; Just the data bits
-;    ORA    TMP1             ; OR it into ...
-;    STA    TMP1             ; ... the result
-;
-;wait2:
-;    LDA    RIOT_A_DATA      ; Read input port
-;    AND    #0x80            ; Wait for clock to ...
-;    BEQ    wait2            ; ... go high
-;
-;    DEX                     ; Both nibbles loaded?
-;    BNE    wait1            ; No ... do them both
-;
-;    LDA    TMP1             ; Return the result
-;    STA    RIOT_B_DATA      ; Echo back (for development)
-;
-;    RTS
-
-; --------------------------
-; UART specific
-; --------------------------
-
-InitHardware:
+InitUSART:
+    LDX    ATARI            ; Is the USART in low memory?    
+    BNE    init_atari       ; Yes, go write to it there
 
     LDA    #0x03            ; Master ...
-    STA    UART_CTL         ; ... reset
+    STA    USART_CTL        ; ... reset
     LDA    #0x16            ; 8N1, div64
-    STA    UART_CTL         ; Configure UART
+    STA    USART_CTL        ; Configure UART
+    RTS                     ; Done
+
+init_atari:
+    LDA    #0x03            ; Master ...
+    STA    USART_CTL-0x8000 ; ... reset
+    LDA    #0x16            ; 8N1, div64
+    STA    USART_CTL-0x8000 ; Configure UART
     RTS                     ; Done
 
 ReadByte:
+    LDX    ATARI            ; Is the USART in low memory?
+    BNE    readu1_atari     ; Yes, go read from low memory
+
 readu1:
-    LDA    UART_CTL         ; Wait ...
+    LDA    USART_STATUS     ; Wait ...
     LSR    A                ; ... for ...
     BCC    readu1           ; ... data
-    LDA    UART_DATA        ; Get the character
+    LDA    USART_READ       ; Get the character
     RTS                     ; Done
 
+readu1_atari:
+    LDA    USART_STATUS-0x8000  ; Wait ...
+    LSR    A                    ; ... for ...
+    BCC    readu1_atari         ; ... data
+    LDA    USART_READ-0x8000    ; Get the character
+    RTS                     
+
 WriteByte:
+    LDX    ATARI            ; Is the USART in low memory?
+    BNE    write_atari      ; Yes, go write to it there
+
     TAX                     ; Hold outgoing value
 writeu1:
-    LDA    UART_CTL         ; Buffer ...
+    LDA    USART_STATUS     ; Buffer ...
     LSR    A                ; ... is ...
     LSR    A                ; ... full?
     BCC    writeu1          ; Yes ... wait
     TXA                     ; Restore outgoing value
-    STA    UART_DATA        ; Send the data
+    STA    USART_WRITE      ; Send the data
     RTS                     ; Done
+
+write_atari:
+    TAX                       ; Hold outgoing value
+writeu1_atari:
+    LDA    USART_STATUS-0x8000   ; Buffer ...
+    LSR    A                     ; ... is ...
+    LSR    A                     ; ... full?
+    BCC    writeu1_atari         ; Yes ... wait
+    TXA                          ; Restore outgoing value
+    STA    USART_WRITE-0x8000    ; Send the data
+    RTS                          ; Done
+
+; ---------------------------------------------------------
+; Interrupt/reset vectors
+; ---------------------------------------------------------
 
 0xFFFA:
     .word top    ; NMI

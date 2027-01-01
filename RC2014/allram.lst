@@ -1,0 +1,44 @@
+#### Labels
+ALLRAM           = 0x2011
+ALLRAM_copy      = 0x2017
+L_0x2000_copyAll = 0x2008
+
+#### Defines
+
+                  .cpu Z80
+                  
+                  ; In this directory:
+                  ;
+                  ; py -m opcodetools.asm allram.asm -l allram.lst
+                  ;
+                  ; py -m bin2hex --offset=0x8000 allram.bin
+                  
+                  0x2000:
+2000: 21 11 20         LD  HL, ALLRAM       ; Start of routine to copy to RAM
+2003: 11 00 80         LD  DE, 0x8000       ; Start of RAM
+2006: 06 20            LD  B,  0x20         ; 32 bytes, more than enough
+                  _copyAll:
+2008: 7E               LD    A,(HL)         ; Get a byte from ROM
+2009: 12               LD    (DE),A         ; Copy it to RAM
+200A: 23               INC   HL             ; Next in ROM
+200B: 13               INC   DE             ; Next in RAM
+200C: 10 FA            DJNZ  _copyAll       ; No, keep copying
+200E: C3 00 80         JP    0x8000         ; Jump to routine in RAM
+                  
+                  ; Relocatable
+                  ;
+                  ; 0x8000:              ; First of memory
+                  ALLRAM:
+2011: 21 00 00         LD  HL,0x0000        ; Start of ROM/RAM
+2014: 01 00 40         LD  BC,0x4000        ; 16K of ROM to copy to RAM
+                  _copy:
+2017: D3 30            OUT  (0x30),A        ; Activate ROM
+2019: 7E               LD   A,(HL)          ; Get a byte from ROM
+201A: D3 38            OUT  (0x38),A        ; Activate RAM
+201C: 77               LD   (HL),A          ; Copy it to RAM
+201D: 23               INC  HL              ; Next byte
+201E: 0B               DEC  BC              ; Decrease counter
+201F: 78               LD   A,B
+2020: B1               OR   C
+2021: 20 F4            JR   NZ,_copy        ; More to copy?
+2023: C3 00 00         JP   0x0000          ; Restart, but now in RAM
