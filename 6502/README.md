@@ -15,9 +15,9 @@
 
 Address space:
 ```
-0000-3FFF 16K RAM or 16K IO (configurable) <--+
-4000-7FFF 16K RAM                             | Swappable with jumper
-8000-BFFF 16K RAM or 16K IO (configurable) <--+
+0000-3FFF 16K RAM or IO (configurable) <--+
+4000-7FFF 16K RAM                         | Swappable with jumper
+8000-BFFF 16K RAM or IO (configurable) <--+
 C000-FFFF 16K ROM (two banks)
 ```
 
